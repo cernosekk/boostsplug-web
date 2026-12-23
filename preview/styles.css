@@ -8279,3 +8279,16 @@ button.step-pill:active {
   max-width: 420px;
   margin: 0 auto;
 }
+/* Wallet buttons: equal height, vertically centred */
+#stripe-wallet-fallback .wallet-btn {
+  height: 48px;
+  padding: 0 12px;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
+
+#stripe-wallet-fallback .wallet-btn img {
+  display: block;
+  margin: auto;
+}
