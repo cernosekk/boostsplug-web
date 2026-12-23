@@ -2795,8 +2795,10 @@
       startPayment();
     } else if (action === 'wallet-info') {
       const wallet = target.dataset.wallet || 'Wallet';
-      const hint =
-        wallet === 'Apple Pay'
+      const isOpera = /OPR\/|Opera/i.test(navigator.userAgent || '');
+      const hint = isOpera
+        ? 'Opera does not support Google Pay or Apple Pay on the web — use Chrome/Edge for Google Pay or Safari for Apple Pay.'
+        : wallet === 'Apple Pay'
           ? 'Apple Pay needs Safari on an Apple device with Apple Pay set up.'
           : 'Google Pay needs Chrome or Edge with Google Pay available (not Brave or Firefox).';
       toast(`${wallet} is not available in this browser. ${hint} Pay with the card form below.`);
