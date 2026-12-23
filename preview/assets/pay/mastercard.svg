@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 24" role="img" aria-label="Mastercard">
+  <defs>
+    <clipPath id="mcRight">
+      <circle cx="25" cy="12" r="10"/>
+    </clipPath>
+  </defs>
+  <circle cx="15" cy="12" r="10" fill="#EB001B"/>
+  <circle cx="25" cy="12" r="10" fill="#F79E1B"/>
+  <circle cx="15" cy="12" r="10" fill="#FF5F00" clip-path="url(#mcRight)"/>
+</svg>
