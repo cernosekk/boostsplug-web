@@ -579,16 +579,16 @@
       walletMount.dataset.mounted = '1';
       try {
         const express = API.elements.create('expressCheckout', {
-          buttonType: 'buy',
-          buttonHeight: 44,
-          buttonTheme: { applePay: 'black', googlePay: 'black' },
+          buttonType: 'plain',
+          buttonHeight: 48,
+          buttonTheme: { applePay: 'white', googlePay: 'white' },
         });
         express.on('ready', (event) => {
-          const available = event && event.availablePaymentMethods ? Object.keys(event.availablePaymentMethods).length : 0;
+          const methods = event && event.availablePaymentMethods ? Object.keys(event.availablePaymentMethods).filter((key) => event.availablePaymentMethods[key]) : [];
           const mount = document.getElementById('stripe-wallet-mount');
           const fallback = document.getElementById('stripe-wallet-fallback');
-          if (mount) mount.hidden = available === 0;
-          if (fallback) fallback.hidden = available > 0;
+          if (mount) mount.hidden = methods.length === 0;
+          if (fallback) fallback.hidden = methods.length > 0;
         });
         express.on('confirm', async () => {
           const code = API.orderCode;
@@ -1666,7 +1666,7 @@
       return `
       <div class="card-section">
         <div class="wallet-row" id="stripe-wallet-row">
-          <div id="stripe-wallet-mount" class="stripe-wallet-mount" hidden></div>
+          <div id="stripe-wallet-mount" class="stripe-wallet-mount"></div>
           <div id="stripe-wallet-fallback" class="wallet-row-inner">
             <button type="button" class="wallet-btn apple" data-action="wallet-info" data-wallet="Apple Pay"><img src="assets/pay/applepay.svg" alt="Apple Pay" /></button>
             <button type="button" class="wallet-btn google" data-action="wallet-info" data-wallet="Google Pay"><img src="assets/pay/googlepay.svg" alt="Google Pay" /></button>
@@ -2795,7 +2795,11 @@
       startPayment();
     } else if (action === 'wallet-info') {
       const wallet = target.dataset.wallet || 'Wallet';
-      toast(`${wallet} is not available in this browser — pay with the card form below.`);
+      const hint =
+        wallet === 'Apple Pay'
+          ? 'Apple Pay needs Safari on an Apple device with Apple Pay set up.'
+          : 'Google Pay needs Chrome or Edge with Google Pay available (not Brave or Firefox).';
+      toast(`${wallet} is not available in this browser. ${hint} Pay with the card form below.`);
       const firstField = document.getElementById('card-name') || document.querySelector('.pay-main');
       if (firstField && typeof firstField.focus === 'function') firstField.focus();
     } else if (action === 'wallet-pay') {

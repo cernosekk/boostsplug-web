@@ -8292,3 +8292,18 @@ button.step-pill:active {
   display: block;
   margin: auto;
 }
+/* Express Checkout mount stays in layout while detecting wallets */
+#stripe-wallet-mount {
+  display: block;
+  width: 100%;
+  margin: 0 auto;
+}
+
+#stripe-wallet-mount:empty {
+  display: none;
+}
+
+#stripe-wallet-fallback[hidden],
+#stripe-wallet-mount[hidden] {
+  display: none !important;
+}
