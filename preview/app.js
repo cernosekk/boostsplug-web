@@ -455,8 +455,8 @@
     if (!numberMount || numberMount.dataset.mounted === '1') return;
     numberMount.dataset.mounted = '1';
     API.cardNumber = createStripeCardElement('cardNumber', 'stripe-card-number', 'stripe-field-number', { showIcon: true });
-    API.cardExpiry = createStripeCardElement('cardExpiry', 'stripe-card-expiry', 'stripe-field-expiry');
-    API.cardCvc = createStripeCardElement('cardCvc', 'stripe-card-cvc', 'stripe-field-cvc');
+    API.cardExpiry = createStripeCardElement('cardExpiry', 'stripe-card-expiry', 'stripe-field-expiry', { placeholder: 'MM / YY' });
+    API.cardCvc = createStripeCardElement('cardCvc', 'stripe-card-cvc', 'stripe-field-cvc', { placeholder: '123' });
     const walletMount = document.getElementById('stripe-wallet-mount');
     if (walletMount && walletMount.dataset.mounted !== '1') {
       walletMount.dataset.mounted = '1';

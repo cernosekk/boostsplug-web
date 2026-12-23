@@ -8170,3 +8170,15 @@ button.step-pill:active {
 #stripe-card-msg {
   margin-top: 10px;
 }
+/* Card Elements polish: extra room under the small labels */
+.stripe-field .ff-label {
+  top: 8px;
+}
+
+.stripe-field .stripe-el {
+  padding-top: 19px;
+}
+
+.stripe-field-number .stripe-in-ic {
+  transform: translateY(6px);
+}
