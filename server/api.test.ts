@@ -1478,12 +1478,14 @@ test('vercel readiness: storefront cart pricing, multi-item orders, admin auth, 
         quantity: 1,
         pricing: 'storefront',
         cardMode: 'card_elements',
+        country: 'CZ',
         customerName: 'Elements Buyer',
         customerEmail: 'elements@example.com',
         paymentMethod: 'cards',
       }),
     });
     assert.equal(elementsCheckout.status, 201);
+    assert.equal(elementsCheckout.body.order.country, 'CZ');
     const elementsBody = new URLSearchParams(requests[requests.length - 1]!.body);
     assert.equal(elementsBody.get('payment_method_types[0]'), 'card');
     assert.equal(elementsBody.get('automatic_payment_methods[enabled]'), null);
@@ -1527,6 +1529,13 @@ test('vercel readiness: storefront cart pricing, multi-item orders, admin auth, 
     assert.equal(stockItem.imageUrl, '/img/products/accounts.webp');
     assert.ok(paid.items.some((item: any) => item.productName === 'Cart License' && item.quantity === 2));
     assert.equal(paid.paymentMethodLabel, 'Cards');
+
+    // geo detection: Vercel country header is passed through, otherwise empty
+    const geo = await api('/api/public/geo', { headers: { 'x-vercel-ip-country': 'CZ', 'x-vercel-ip-timezone': 'Europe/Prague' } });
+    assert.equal(geo.status, 200);
+    assert.equal(geo.body.country, 'CZ');
+    assert.equal(geo.body.timezone, 'Europe/Prague');
+    assert.equal((await api('/api/public/geo')).body.country, '');
 
     // cron endpoint: unconfigured locally -> 503, with CRON_SECRET -> 401/200
     assert.equal((await api('/api/cron/reminders')).status, 503);

@@ -116,6 +116,7 @@ export interface PublicOrder {
   paymentClientSecret: string;
   crypto: PublicCoin[] | null;
   delivered: boolean;
+  country: string;
 }
 
 function paymentMethodLabel(settings: Settings, method: string): string {
@@ -164,6 +165,7 @@ export async function toPublicOrder(app: AppDb, order: Order): Promise<PublicOrd
       order.status === 'pending' && order.paymentMethod === 'cards' ? order.paymentClientSecret : '',
     crypto: cryptoCoins,
     delivered,
+    country: order.country || '',
   };
 }
 

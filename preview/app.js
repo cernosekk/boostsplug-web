@@ -240,6 +240,8 @@
     error: '',
     promoInput: '',
     promoError: '',
+    country: '',
+    countrySource: '',
   };
 
   function normalizeCart(raw) {
@@ -255,6 +257,104 @@
   }
 
   /* -------------------------------- helpers ------------------------------- */
+
+  /* --------------------------- buyer country ---------------------------- */
+
+  const COUNTRY_NAMES = {
+    AT: 'Austria',
+    AU: 'Australia',
+    CA: 'Canada',
+    CH: 'Switzerland',
+    CZ: 'Czechia',
+    DE: 'Germany',
+    ES: 'Spain',
+    FR: 'France',
+    GB: 'United Kingdom',
+    IT: 'Italy',
+    NL: 'Netherlands',
+    PL: 'Poland',
+    SE: 'Sweden',
+    SK: 'Slovakia',
+    US: 'United States',
+  };
+
+  const TZ_COUNTRY = {
+    'Europe/Prague': 'CZ',
+    'Europe/London': 'GB',
+    'Europe/Bratislava': 'SK',
+    'Europe/Berlin': 'DE',
+    'Europe/Vienna': 'AT',
+    'Europe/Warsaw': 'PL',
+    'Europe/Budapest': 'HU',
+    'Europe/Paris': 'FR',
+    'Europe/Madrid': 'ES',
+    'Europe/Rome': 'IT',
+    'Europe/Amsterdam': 'NL',
+    'Europe/Brussels': 'BE',
+    'Europe/Lisbon': 'PT',
+    'Europe/Stockholm': 'SE',
+    'Europe/Oslo': 'NO',
+    'Europe/Copenhagen': 'DK',
+    'Europe/Helsinki': 'FI',
+    'Europe/Dublin': 'IE',
+    'Europe/Zurich': 'CH',
+    'Europe/Kyiv': 'UA',
+    'Europe/Kiev': 'UA',
+    'Europe/Bucharest': 'RO',
+    'Europe/Sofia': 'BG',
+    'Europe/Belgrade': 'RS',
+    'Europe/Zagreb': 'HR',
+    'Europe/Ljubljana': 'SI',
+    'America/New_York': 'US',
+    'America/Chicago': 'US',
+    'America/Denver': 'US',
+    'America/Los_Angeles': 'US',
+    'America/Toronto': 'CA',
+    'America/Vancouver': 'CA',
+    'America/Sao_Paulo': 'BR',
+    'America/Mexico_City': 'MX',
+    'Australia/Sydney': 'AU',
+    'Australia/Melbourne': 'AU',
+    'Asia/Tokyo': 'JP',
+    'Asia/Seoul': 'KR',
+    'Asia/Kolkata': 'IN',
+    'Asia/Dubai': 'AE',
+  };
+
+  function guessCountryFromBrowser() {
+    try {
+      const langs = [navigator.language, ...(Array.isArray(navigator.languages) ? navigator.languages : [])];
+      for (const lang of langs) {
+        const match = /[-_]([A-Za-z]{2})$/.exec(String(lang || ''));
+        if (match) return match[1].toUpperCase();
+      }
+    } catch {
+      /* ignore */
+    }
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (tz && TZ_COUNTRY[tz]) return TZ_COUNTRY[tz];
+    } catch {
+      /* ignore */
+    }
+    return '';
+  }
+
+  function countryName(code) {
+    return COUNTRY_NAMES[code] || String(code || '').toUpperCase();
+  }
+
+  function countryFlagHTML(code) {
+    const upper = String(code || '').toUpperCase();
+    if (!/^[A-Z]{2}$/.test(upper) || !COUNTRY_NAMES[upper]) return '';
+    return `<img class="country-flag" src="assets/flags/${upper.toLowerCase()}.svg" alt="" width="16" height="12" />`;
+  }
+
+  function countryInlineHTML(code) {
+    const upper = String(code || '').toUpperCase();
+    if (!upper) return '';
+    return `${countryFlagHTML(upper)}${esc(countryName(upper))}`;
+  }
 
   /* --------------------------- backend bridge --------------------------- */
 
@@ -333,10 +433,26 @@
   async function initBackend() {
     if (window.location.protocol === 'file:') return;
     try {
-      const [cfgRes, prodRes] = await Promise.all([
+      const [cfgRes, prodRes, geoRes] = await Promise.all([
         fetch('/api/public/config', { headers: { Accept: 'application/json' } }),
         fetch('/api/public/products', { headers: { Accept: 'application/json' } }),
+        fetch('/api/public/geo', { headers: { Accept: 'application/json' } }).catch(() => null),
       ]);
+      if (geoRes && geoRes.ok) {
+        try {
+          const geo = await geoRes.json();
+          if (geo && /^[A-Z]{2}$/.test(String(geo.country || ''))) {
+            state.country = String(geo.country).toUpperCase();
+            state.countrySource = 'ip';
+          }
+        } catch {
+          /* ignore geo errors */
+        }
+      }
+      if (!state.country) {
+        state.country = guessCountryFromBrowser();
+        state.countrySource = state.country ? 'browser' : '';
+      }
       if (!cfgRes.ok || !prodRes.ok) return;
       API.config = await cfgRes.json();
       const products = await prodRes.json();
@@ -394,6 +510,7 @@
       customerEmail: state.customer.email || state.discord.email || 'customer@example.com',
       customerDiscordId: state.discord.connected ? state.discord.id : undefined,
       paymentMethod: method,
+      country: state.country || undefined,
       ...(method === 'cards' ? { cardMode: 'card_elements' } : {}),
     };
   }
@@ -722,6 +839,7 @@
       methodLabel: method === 'crypto' && coinId ? `Crypto - ${coinById(coinId).name} (${coinById(coinId).net})` : '',
       coin: coinId,
       promo: '',
+      country: pub.country || '',
       customer: { ...state.customer, name: pub.customerName || state.customer.name },
       items: pub.items.map((item, index) => ({
         id: `srv-${index}`,
@@ -1842,6 +1960,7 @@
               <div><span>Name</span><b>${esc(fullName() || '—')}</b></div>
               <div><span>Email</span><b>${esc(customer.email || '—')}</b></div>
               ${state.discord.connected && state.discord.username ? `<div><span>Discord</span><b>@${esc(state.discord.username)}</b></div>` : ''}
+              ${state.country ? `<div><span>Country</span><b class="summary-country">${countryInlineHTML(state.country)}</b></div>` : ''}
             </div>
           </section>`
         : '';
@@ -2041,6 +2160,7 @@
             <div class="row"><span>Order code</span><b>${esc(order.code)}</b></div>
             <div class="row"><span>Date</span><b>${esc(formatDateTime(order.createdAt))}</b></div>
             <div class="row"><span>Payment method</span><b>${esc(paymentLabel(order))}</b></div>
+            ${order.country ? `<div class="row"><span>Country</span><b>${countryInlineHTML(order.country)}</b></div>` : ''}
             ${order.customer ? `<div class="row"><span>Customer</span><b>${esc(order.customer.name)} · ${esc(order.customer.email)}</b></div>` : ''}
             <div class="row"><span>Subtotal</span><b>${money(order.sub)}</b></div>
             ${order.cryptoDiscount ? `<div class="row"><span>Crypto discount</span><b style="color:var(--green)">−${money(order.cryptoDiscount)}</b></div>` : ''}
@@ -2435,6 +2555,7 @@
       method,
       coin: coin ? coin.id : null,
       promo: state.promo,
+      country: state.country,
       customer: { ...state.customer, name: fullName() },
       items: totals.items.map((item) => ({
         id: item.id,
@@ -2794,6 +2915,8 @@
     clearTimeout(headDotsResizeTimer);
     headDotsResizeTimer = setTimeout(initHeadDots, 150);
   });
+  state.country = guessCountryFromBrowser();
+  state.countrySource = state.country ? 'browser' : '';
   initBackend().finally(() => {
     applyRoute();
   });

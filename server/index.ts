@@ -913,6 +913,19 @@ export function createApp(db: AppDb, options: CreateAppOptions = {}): express.Ex
 
   /* ------------------------------ public store ---------------------------- */
 
+  app.get('/api/public/geo', (req, res) => {
+    const raw = (req.header('x-vercel-ip-country') || '').trim().toUpperCase();
+    const timezone = (req.header('x-vercel-ip-timezone') || '').trim();
+    let city = '';
+    try {
+      city = req.header('x-vercel-ip-city') ? decodeURIComponent(req.header('x-vercel-ip-city') as string) : '';
+    } catch {
+      city = '';
+    }
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ country: /^[A-Z]{2}$/.test(raw) ? raw : '', city, timezone });
+  });
+
   app.get('/api/public/config', async (_req, res) => {
     res.json(await publicConfig(db));
   });

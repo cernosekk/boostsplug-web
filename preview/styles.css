@@ -8182,3 +8182,20 @@ button.step-pill:active {
 .stripe-field-number .stripe-in-ic {
   transform: translateY(6px);
 }
+/* Buyer country (auto-detected from Vercel geo headers / browser locale) */
+.country-flag {
+  display: inline-block;
+  width: 16px;
+  height: 12px;
+  border-radius: 2px;
+  margin-right: 6px;
+  vertical-align: -1px;
+  object-fit: cover;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
+.summary-country,
+.delivery-summary .row b .country-flag {
+  display: inline-flex;
+  align-items: center;
+}
