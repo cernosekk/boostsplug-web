@@ -8307,3 +8307,7 @@ button.step-pill:active {
 #stripe-wallet-mount[hidden] {
   display: none !important;
 }
+/* Keep the Express Checkout mount in layout even while empty (display:none breaks wallet detection) */
+#stripe-wallet-mount:empty {
+  display: block;
+}
