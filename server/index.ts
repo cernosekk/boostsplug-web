@@ -50,6 +50,7 @@ import {
   updatePaymentMethod,
   updateProduct,
   type AppDb,
+  type Order,
   type Product,
   type ProductInput,
 } from './db.js';
@@ -966,12 +967,32 @@ export function createApp(db: AppDb, options: CreateAppOptions = {}): express.Ex
     return deleteOrder(db, orderId);
   }
 
+  async function recoverPaidPendingOrder(order: Order): Promise<Order | null> {
+    if (order.status !== 'pending') return order;
+    if (order.paymentMethod !== 'cards' || !order.paymentRef.startsWith('pi_')) return null;
+    try {
+      const settings = await getSettings(db);
+      if (!settings.gateways.stripe.enabled || !settings.gateways.stripe.secretKey.trim()) return null;
+      const intent = await retrieveStripePaymentIntent(settings, order.paymentRef);
+      if (intent.status === 'succeeded' && intent.amount === order.totalCents && intent.currency.toLowerCase() === 'eur') {
+        await updateOrderStatus(db, order.id, 'paid');
+        const finalOrder = (await fulfillOrder(db, order.id)) ?? (await getOrder(db, order.id)) ?? order;
+        await notifyOrderPaid(db, finalOrder);
+        await notifyDeliveryFailed(db, finalOrder);
+        await checkLowStockAlerts(db);
+        return (await getOrder(db, order.id)) ?? finalOrder;
+      }
+    } catch {
+      /* Stripe lookup failed - leave the order for the next attempt */
+    }
+    return null;
+  }
+
   async function purgeExpiredPendingOrders(): Promise<number> {
     const cutoff = new Date(Date.now() - PENDING_ORDER_TTL_MS).toISOString();
     const rows = await db.db
       .collection('orders')
       .find({ status: 'pending', createdAt: { $lt: cutoff } })
-      .project({ _id: 1, paymentMethod: 1, paymentRef: 1 })
       .limit(200)
       .toArray();
     let removed = 0;
@@ -979,6 +1000,10 @@ export function createApp(db: AppDb, options: CreateAppOptions = {}): express.Ex
       const id = String(row._id);
       const method = String(row.paymentMethod ?? '');
       const ref = String(row.paymentRef ?? '');
+      if (method === 'cards' && ref.startsWith('pi_')) {
+        const recovered = await recoverPaidPendingOrder({ ...row, id } as unknown as Order);
+        if (recovered) continue;
+      }
       if (await deletePendingOrder(id, method, ref)) removed += 1;
     }
     return removed;
@@ -1106,6 +1131,11 @@ export function createApp(db: AppDb, options: CreateAppOptions = {}): express.Ex
         res.status(409).json({ error: 'not_pending', message: 'Only pending orders can be cancelled.' });
         return;
       }
+      const recovered = await recoverPaidPendingOrder(order);
+      if (recovered) {
+        res.status(409).json({ error: 'already_paid', message: 'Order was already paid and delivered.' });
+        return;
+      }
       await deletePendingOrder(order.id, order.paymentMethod, order.paymentRef);
       res.json({ ok: true, removed: true });
     } catch (error) {
@@ -1120,6 +1150,11 @@ export function createApp(db: AppDb, options: CreateAppOptions = {}): express.Ex
       return;
     }
     if (isPendingOrderExpired(order)) {
+      const recovered = await recoverPaidPendingOrder(order);
+      if (recovered) {
+        res.json(await toPublicOrder(db, recovered));
+        return;
+      }
       await deletePendingOrder(order.id, order.paymentMethod, order.paymentRef);
       res.status(410).json({ error: 'order_expired', message: 'This order expired and was removed. Please start a new order.' });
       return;
@@ -1163,6 +1198,11 @@ export function createApp(db: AppDb, options: CreateAppOptions = {}): express.Ex
       return;
     }
     if (isPendingOrderExpired(order)) {
+      const recovered = await recoverPaidPendingOrder(order);
+      if (recovered) {
+        res.json(await toPublicOrder(db, recovered));
+        return;
+      }
       await deletePendingOrder(order.id, order.paymentMethod, order.paymentRef);
       res.status(410).json({ error: 'order_expired', message: 'This order expired and was removed. Please start a new order.' });
       return;
