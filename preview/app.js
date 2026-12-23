@@ -689,6 +689,26 @@
     }
   }
 
+  function showStripePayError(message) {
+    state.processing = false;
+    state.error = message || '';
+    const btn = document.querySelector('.pay-main');
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = `${ic('lock', 16)} Pay ${money(computeTotals('card').total)} with card`;
+    }
+    let el = document.getElementById('pay-error');
+    if (!el) {
+      el = document.createElement('p');
+      el.className = 'form-error';
+      el.id = 'pay-error';
+      el.style.marginTop = '10px';
+      if (btn && btn.parentElement) btn.insertAdjacentElement('afterend', el);
+    }
+    el.textContent = message || '';
+    el.style.display = message ? '' : 'none';
+  }
+
   async function startStripePayment() {
     if (state.processing) return;
     if (!API.online) return;
@@ -704,6 +724,8 @@
       return;
     }
     state.error = '';
+    const prevError = document.getElementById('pay-error');
+    if (prevError) prevError.style.display = 'none';
     state.processing = true;
     const btn = document.querySelector('.pay-main');
     if (btn) {
@@ -724,16 +746,12 @@
         },
       });
       if (result.error) {
-        state.processing = false;
-        state.error = result.error.message || 'Payment failed.';
-        render();
+        showStripePayError(result.error.message || 'Payment failed.');
         return;
       }
       const intent = result.paymentIntent || {};
       if (intent.status !== 'succeeded' && intent.status !== 'processing') {
-        state.processing = false;
-        state.error = 'Payment was not completed. Please try again.';
-        render();
+        showStripePayError('Payment was not completed. Please try again.');
         return;
       }
       try {
@@ -743,9 +761,7 @@
       }
       finishServerOrder(code);
     } catch (error) {
-      state.processing = false;
-      state.error = error instanceof Error ? error.message : 'Payment failed.';
-      render();
+      showStripePayError(error instanceof Error ? error.message : 'Payment failed.');
     }
   }
 
