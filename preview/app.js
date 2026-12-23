@@ -589,9 +589,10 @@
       walletMount.dataset.mounted = '1';
       try {
         const express = API.elements.create('expressCheckout', {
-          buttonType: 'plain',
+          buttonType: { applePay: 'plain', googlePay: 'plain' },
           buttonHeight: 48,
           buttonTheme: { applePay: 'white', googlePay: 'white' },
+          paymentMethods: { googlePay: 'always', applePay: 'auto', link: 'never' },
         });
         express.on('ready', (event) => {
           const methods = event && event.availablePaymentMethods ? Object.keys(event.availablePaymentMethods).filter((key) => event.availablePaymentMethods[key]) : [];
