@@ -326,7 +326,7 @@ test('license delivery, subscription extension and refund revocation', async () 
   assert.equal(licenses1[0].status, 'active');
   assert.equal(licenses1[0].productName, 'Pro License');
   assert.equal(licenses1[0].customerEmail, 'ema@example.com');
-  assert.equal(licenses1[0].orderNumber, first.body.number);
+  assert.equal(licenses1[0].orderNumber, first.body.publicCode);
 
   const subscriptions1 = (await api('/api/subscriptions')).body as any[];
   assert.equal(subscriptions1.length, 1);
@@ -970,7 +970,7 @@ test('notifications: Discord/Telegram admin + customer messages, low stock and r
     assert.ok(
       discordRequests.some(
         (request) =>
-          request.path === '/channels/chan-1/messages' && String(request.body?.content).includes('New paid order — CLZ-'),
+          request.path === '/channels/chan-1/messages' && /New paid order\s+[—–-]\s+PLUG-/.test(String(request.body?.content)),
       ),
     );
     assert.ok(

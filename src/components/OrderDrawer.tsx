@@ -37,6 +37,7 @@ export function OrderDrawer({ order, onClose, onUpdated }: OrderDrawerProps) {
 
   const failedCount = order.items.filter((item) => item.deliveryStatus === 'failed').length;
   const undeliveredCount = order.items.filter((item) => item.deliveryStatus !== 'delivered').length;
+  const code = order.publicCode || order.number;
 
   async function changeStatus(next: OrderStatus) {
     if (next === order.status || busy || retrying) return;
@@ -46,13 +47,14 @@ export function OrderDrawer({ order, onClose, onUpdated }: OrderDrawerProps) {
       const updated = await api.updateOrderStatus(order.id, next);
       onUpdated(updated);
       const failed = updated.items.filter((item) => item.deliveryStatus === 'failed').length;
+      const updatedCode = updated.publicCode || updated.number;
       if (failed > 0) {
         notify(
-          `Order ${updated.number} marked as ${orderStatusLabel(next).toLowerCase()} — ${failed} delivery failed.`,
+          `Order ${updatedCode} marked as ${orderStatusLabel(next).toLowerCase()} - ${failed} delivery failed.`,
           'error',
         );
       } else {
-        notify(`Order ${updated.number} marked as ${orderStatusLabel(next).toLowerCase()}.`);
+        notify(`Order ${updatedCode} marked as ${orderStatusLabel(next).toLowerCase()}.`);
       }
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not update the order status.');
@@ -72,7 +74,7 @@ export function OrderDrawer({ order, onClose, onUpdated }: OrderDrawerProps) {
       if (failed > 0) {
         notify(`Delivery still failing for ${failed} item${failed === 1 ? '' : 's'}.`, 'error');
       } else {
-        notify(`Order ${updated.number} delivered.`);
+        notify(`Order ${updated.publicCode || updated.number} delivered.`);
       }
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not retry delivery.');
@@ -83,10 +85,10 @@ export function OrderDrawer({ order, onClose, onUpdated }: OrderDrawerProps) {
 
   async function copyId() {
     try {
-      await navigator.clipboard.writeText(order.id);
-      notify('Order ID copied to clipboard.');
+      await navigator.clipboard.writeText(code);
+      notify('Order code copied to clipboard.');
     } catch {
-      notify('Could not copy the order ID.', 'error');
+      notify('Could not copy the order code.', 'error');
     }
   }
 
@@ -100,13 +102,13 @@ export function OrderDrawer({ order, onClose, onUpdated }: OrderDrawerProps) {
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <aside className="drawer" role="dialog" aria-modal="true" aria-label={`Order ${order.number}`}>
+      <aside className="drawer" role="dialog" aria-modal="true" aria-label={`Order ${code}`}>
         <div className="drawer-head">
           <div>
             <p className="eyebrow">Order</p>
-            <h2>{order.number}</h2>
+            <h2>{code}</h2>
             <p className="drawer-date">
-              {formatDateTime(order.createdAt)} · {order.publicCode}
+              {formatDateTime(order.createdAt)} · Internal #{order.number}
             </p>
           </div>
           <button type="button" className="modal-close" onClick={onClose} aria-label="Close order details">
@@ -117,8 +119,8 @@ export function OrderDrawer({ order, onClose, onUpdated }: OrderDrawerProps) {
         <div className="drawer-body">
           <div className="drawer-status-row">
             <OrderStatusPill status={order.status} />
-            <button type="button" className="copy-btn" onClick={() => void copyId()} title={order.id}>
-              <IconCopy size={13} /> {order.id.slice(0, 8)}…
+            <button type="button" className="copy-btn" onClick={() => void copyId()} title={code}>
+              <IconCopy size={13} /> {code}
             </button>
             <span className="pay-tag">
               <PaymentBadge method={order.paymentMethod} />

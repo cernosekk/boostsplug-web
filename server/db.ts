@@ -1289,9 +1289,9 @@ async function orderNumbersMap(app: AppDb, orderIds: (string | null)[]): Promise
   if (ids.length === 0) return new Map();
   const orders = await app.db
     .collection<OrderDoc>('orders')
-    .find({ _id: { $in: ids } }, { projection: { _id: 1, number: 1 } })
+    .find({ _id: { $in: ids } }, { projection: { _id: 1, number: 1, publicCode: 1 } })
     .toArray();
-  return new Map(orders.map((order) => [order._id, order.number]));
+  return new Map(orders.map((order) => [order._id, order.publicCode || order.number]));
 }
 
 export async function listLicenses(app: AppDb): Promise<LicenseRecord[]> {

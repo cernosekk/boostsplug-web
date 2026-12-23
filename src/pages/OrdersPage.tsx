@@ -17,12 +17,16 @@ function messageOf(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
+export function orderCode(order: Pick<Order, 'publicCode' | 'number'>): string {
+  return order.publicCode || order.number;
+}
+
 function exportOrdersCsv(rows: Order[]): void {
   const esc = (value: string) => `"${value.replace(/"/g, '""')}"`;
   const header = ['Order', 'Date', 'Customer', 'Email', 'Country', 'Status', 'Payment', 'Items', 'Delivery', 'Subtotal', 'Total', 'Currency'];
   const lines = rows.map((order) =>
     [
-      order.number,
+      orderCode(order),
       order.createdAt,
       order.customerName,
       order.customerEmail,
@@ -43,7 +47,7 @@ function exportOrdersCsv(rows: Order[]): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `clenz-orders-${new Date().toISOString().slice(0, 10)}.csv`;
+  link.download = `boostsplug-orders-${new Date().toISOString().slice(0, 10)}.csv`;
   document.body.appendChild(link);
   link.click();
   link.remove();
@@ -140,6 +144,7 @@ export default function OrdersPage() {
       if (statusFilter !== 'all' && order.status !== statusFilter) return false;
       if (!q) return true;
       return (
+        orderCode(order).toLowerCase().includes(q) ||
         order.number.toLowerCase().includes(q) ||
         order.customerName.toLowerCase().includes(q) ||
         order.customerEmail.toLowerCase().includes(q) ||
@@ -173,11 +178,11 @@ export default function OrdersPage() {
     setSelected(order);
     const failed = order.items.filter((item) => item.deliveryStatus === 'failed').length;
     if (failed > 0) {
-      notify(`Order ${order.number} created — ${failed} delivery failed.`, 'error');
+      notify(`Order ${orderCode(order)} created - ${failed} delivery failed.`, 'error');
     } else if (order.status === 'paid') {
-      notify(`Order ${order.number} created and delivered.`);
+      notify(`Order ${orderCode(order)} created and delivered.`);
     } else {
-      notify(`Order ${order.number} created.`);
+      notify(`Order ${orderCode(order)} created.`);
     }
     void load(true);
   }
@@ -340,7 +345,7 @@ export default function OrdersPage() {
                         className="clickable"
                         tabIndex={0}
                         role="button"
-                        aria-label={`View order ${order.number}`}
+                        aria-label={`View order ${orderCode(order)}`}
                         onClick={() => setSelected(order)}
                         onKeyDown={(event) => {
                           if (event.key === 'Enter' || event.key === ' ') {
@@ -351,7 +356,7 @@ export default function OrdersPage() {
                       >
                         <td>
                           <div className="order-cell">
-                            <span className="order-num">{order.number}</span>
+                            <span className="order-num">{orderCode(order)}</span>
                             <small>{formatDateTime(order.createdAt)}</small>
                           </div>
                         </td>

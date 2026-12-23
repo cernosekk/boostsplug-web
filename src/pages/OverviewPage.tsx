@@ -331,10 +331,10 @@ export default function OverviewPage() {
                         key={order.id}
                         to={`/orders?order=${encodeURIComponent(order.id)}`}
                         className="recent-row"
-                        title={`${order.number} · ${order.customerName} · ${formatDateTime(order.createdAt)}`}
+                        title={`${order.publicCode || order.number} · ${order.customerName} · ${formatDateTime(order.createdAt)}`}
                       >
                         <ProductThumb
-                          name={firstItem?.productName ?? order.number}
+                          name={firstItem?.productName ?? order.publicCode ?? order.number}
                           imageUrl={firstItem?.imageUrl}
                           className="thumb thumb-sm"
                         />

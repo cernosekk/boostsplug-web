@@ -223,7 +223,7 @@ export async function notifyOrderCreated(db: AppDb, order: Order): Promise<void>
   if (settings.notifications.notifyOrders) {
     const title = order.status === 'paid' ? '💳 New paid order' : '🛒 New order';
     const lines = [
-      `${title} — ${order.number}`,
+      `${title} — ${order.publicCode || order.number}`,
       `${euros(order.totalCents)} · ${paymentName(settings, order.paymentMethod)}`,
       `Customer: ${order.customerName} <${order.customerEmail}>${order.country ? ` (${order.country})` : ''}`,
       `Items: ${itemsLine(order)}`,
@@ -240,7 +240,7 @@ export async function notifyCustomerPayment(db: AppDb, order: Order): Promise<vo
   if (!order.customerDiscordId && !order.customerTelegramId) return;
   const lines = [
     `Hi ${order.customerName}, payment received ✅`,
-    `Order ${order.number} — ${euros(order.totalCents)} (${paymentName(settings, order.paymentMethod)})`,
+    `Order ${order.publicCode || order.number} — ${euros(order.totalCents)} (${paymentName(settings, order.paymentMethod)})`,
     `Items: ${itemsLine(order)}`,
     `Status: ${deliverySummary(order)}`,
   ];
@@ -254,7 +254,7 @@ export async function notifyOrderPaid(db: AppDb, order: Order): Promise<void> {
   const settings = await getSettings(db);
   if (settings.notifications.notifyOrders) {
     const lines = [
-      `💰 Payment received — ${order.number}`,
+      `💰 Payment received — ${order.publicCode || order.number}`,
       `${euros(order.totalCents)} · ${paymentName(settings, order.paymentMethod)}`,
       `Customer: ${order.customerName} <${order.customerEmail}>`,
       `Delivery: ${deliverySummary(order)}`,
@@ -275,7 +275,7 @@ export async function notifyOrderStatusChanged(db: AppDb, order: Order, previous
         ? '🚫 Order cancelled'
         : `🔄 Order status: ${previous} → ${order.status}`;
   const lines = [
-    `${title} — ${order.number}`,
+    `${title} — ${order.publicCode || order.number}`,
     `${order.customerName} <${order.customerEmail}> · ${euros(order.totalCents)}`,
   ];
   await dispatchAdmin(db, 'order_status', lines.join('\n'));
@@ -287,7 +287,7 @@ export async function notifyDeliveryFailed(db: AppDb, order: Order): Promise<voi
   const failed = order.items.filter((item) => item.deliveryStatus === 'failed');
   if (failed.length === 0) return;
   const lines = [
-    `❌ Delivery failed — ${order.number}`,
+    `❌ Delivery failed — ${order.publicCode || order.number}`,
     `Customer: ${order.customerName} <${order.customerEmail}>`,
     ...failed.map((item) => `• ${item.productName} ×${item.quantity}: ${item.deliveryError || 'unknown error'}`),
   ];
@@ -298,7 +298,7 @@ export async function notifyOrderDelivered(db: AppDb, order: Order): Promise<voi
   const settings = await getSettings(db);
   if (!settings.notifications.notifyDeliveries) return;
   const lines = [
-    `✅ Order delivered after retry — ${order.number}`,
+    `✅ Order delivered after retry — ${order.publicCode || order.number}`,
     `Customer: ${order.customerName} <${order.customerEmail}>`,
     ...order.items.map((item) => `• ${item.productName} ×${item.quantity}`),
   ];
