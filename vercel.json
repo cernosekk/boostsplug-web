@@ -4,12 +4,13 @@
   "installCommand": "npm ci",
   "outputDirectory": "dist",
   "functions": {
-    "api/[...path].js": {
+    "api/index.js": {
       "maxDuration": 30,
       "memory": 512
     }
   },
   "rewrites": [
+    { "source": "/api/:path*", "destination": "/api?__p=:path*" },
     { "source": "/admin", "destination": "/admin/index.html" },
     { "source": "/admin/products", "destination": "/admin/index.html" },
     { "source": "/admin/orders", "destination": "/admin/index.html" },
