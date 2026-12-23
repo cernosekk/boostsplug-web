@@ -65,6 +65,7 @@ import {
   sendTestNotification,
 } from './notify.js';
 import {
+  cancelStripePaymentIntent,
   retrieveStripePaymentIntent,
   createStripePaymentIntent,
   getPublicProduct,
@@ -73,6 +74,14 @@ import {
   toPublicOrder,
   verifyStripeSignature,
 } from './storefront.js';
+
+const PENDING_ORDER_TTL_MS = 15 * 60 * 1000;
+
+function isPendingOrderExpired(order: { status?: string; createdAt?: string }): boolean {
+  if (order.status !== 'pending' || !order.createdAt) return false;
+  const created = Date.parse(order.createdAt);
+  return Number.isFinite(created) && Date.now() - created > PENDING_ORDER_TTL_MS;
+}
 
 const imageUrlSchema = z
   .string()
@@ -943,6 +952,38 @@ export function createApp(db: AppDb, options: CreateAppOptions = {}): express.Ex
     res.json(product);
   });
 
+  async function deletePendingOrder(orderId: string, paymentMethod: string, paymentRef: string): Promise<boolean> {
+    if (paymentMethod === 'cards' && paymentRef.startsWith('pi_')) {
+      try {
+        const settings = await getSettings(db);
+        if (settings.gateways.stripe.enabled && settings.gateways.stripe.secretKey.trim()) {
+          await cancelStripePaymentIntent(settings, paymentRef);
+        }
+      } catch {
+        /* best effort */
+      }
+    }
+    return deleteOrder(db, orderId);
+  }
+
+  async function purgeExpiredPendingOrders(): Promise<number> {
+    const cutoff = new Date(Date.now() - PENDING_ORDER_TTL_MS).toISOString();
+    const rows = await db.db
+      .collection('orders')
+      .find({ status: 'pending', createdAt: { $lt: cutoff } })
+      .project({ _id: 1, paymentMethod: 1, paymentRef: 1 })
+      .limit(200)
+      .toArray();
+    let removed = 0;
+    for (const row of rows) {
+      const id = String(row._id);
+      const method = String(row.paymentMethod ?? '');
+      const ref = String(row.paymentRef ?? '');
+      if (await deletePendingOrder(id, method, ref)) removed += 1;
+    }
+    return removed;
+  }
+
   app.get('/api/cron/reminders', async (req, res, next) => {
     try {
       const secret = (process.env.CRON_SECRET ?? '').trim();
@@ -957,8 +998,9 @@ export function createApp(db: AppDb, options: CreateAppOptions = {}): express.Ex
         res.status(503).json({ error: 'cron_not_configured', message: 'Set CRON_SECRET to run reminders over HTTP.' });
         return;
       }
+      const purgedOrders = await purgeExpiredPendingOrders();
       const result = await runRenewalReminders(db);
-      res.json({ ok: true, ...result });
+      res.json({ ok: true, ...result, purgedOrders });
     } catch (error) {
       handleDbError(error, res, next);
     }
@@ -971,6 +1013,7 @@ export function createApp(db: AppDb, options: CreateAppOptions = {}): express.Ex
       return;
     }
     const data = parsed.data;
+    await purgeExpiredPendingOrders().catch(() => 0);
     const requested =
       data.items && data.items.length > 0
         ? data.items
@@ -1052,10 +1095,33 @@ export function createApp(db: AppDb, options: CreateAppOptions = {}): express.Ex
     }
   });
 
+  app.post('/api/public/orders/:code/cancel', async (req, res, next) => {
+    try {
+      const order = await getOrderByPublicCode(db, String(req.params.code));
+      if (!order) {
+        res.status(404).json({ error: 'not_found', message: 'Order not found' });
+        return;
+      }
+      if (order.status !== 'pending') {
+        res.status(409).json({ error: 'not_pending', message: 'Only pending orders can be cancelled.' });
+        return;
+      }
+      await deletePendingOrder(order.id, order.paymentMethod, order.paymentRef);
+      res.json({ ok: true, removed: true });
+    } catch (error) {
+      handleDbError(error, res, next);
+    }
+  });
+
   app.post('/api/public/orders/:code/sync', async (req, res, next) => {
     const order = await getOrderByPublicCode(db, String(req.params.code));
     if (!order) {
       res.status(404).json({ error: 'not_found', message: 'Order not found' });
+      return;
+    }
+    if (isPendingOrderExpired(order)) {
+      await deletePendingOrder(order.id, order.paymentMethod, order.paymentRef);
+      res.status(410).json({ error: 'order_expired', message: 'This order expired and was removed. Please start a new order.' });
       return;
     }
     try {
@@ -1094,6 +1160,11 @@ export function createApp(db: AppDb, options: CreateAppOptions = {}): express.Ex
     const order = await getOrderByPublicCode(db, String(req.params.code));
     if (!order) {
       res.status(404).json({ error: 'not_found', message: 'Order not found' });
+      return;
+    }
+    if (isPendingOrderExpired(order)) {
+      await deletePendingOrder(order.id, order.paymentMethod, order.paymentRef);
+      res.status(410).json({ error: 'order_expired', message: 'This order expired and was removed. Please start a new order.' });
       return;
     }
     res.json(await toPublicOrder(db, order));

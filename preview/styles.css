@@ -8311,3 +8311,47 @@ button.step-pill:active {
 #stripe-wallet-mount:empty {
   display: block;
 }
+/* ====================================================================== */
+/* 15-minute payment window timer + expired / restoring states             */
+/* ====================================================================== */
+
+.pay-timer-bar {
+  margin: 10px 0 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(245, 196, 81, 0.1);
+  color: #e7c56a;
+  font: 600 11.5px var(--body);
+}
+
+.pay-timer-bar b {
+  font: 800 15px var(--head);
+  color: #f5c451;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.pay-timer-bar .icon {
+  width: 14px;
+  height: 14px;
+  color: #f5c451;
+  flex: 0 0 auto;
+}
+
+.pay-timer-bar.low {
+  background: rgba(255, 107, 107, 0.12);
+  color: #ffb3b3;
+}
+
+.pay-timer-bar.low b,
+.pay-timer-bar.low .icon {
+  color: #ff8080;
+}
+
+.empty-page .spinner {
+  display: block;
+}

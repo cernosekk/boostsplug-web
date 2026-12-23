@@ -242,6 +242,10 @@
     promoError: '',
     country: '',
     countrySource: '',
+    checkoutOrderCode: '',
+    orderExpired: false,
+    orderRestoreError: '',
+    resumeLoading: false,
   };
 
   function normalizeCart(raw) {
@@ -249,7 +253,7 @@
     const out = [];
     for (const row of raw) {
       if (!row || typeof row.id !== 'string') continue;
-      if (!PRODUCTS.some((p) => p.id === row.id)) continue;
+      // Keep rows even before the server catalog is applied — applyServerCatalog() prunes unknown ids afterwards.
       const qty = Math.max(1, Math.min(50, Number(row.qty) || 1));
       out.push({ id: row.id, qty });
     }
@@ -377,6 +381,9 @@
     pollCode: '',
     loadingOrders: {},
     orderErrors: {},
+    orderExpiresAt: 0,
+    timerInterval: 0,
+    resumingCode: '',
   };
 
   const CATEGORY_FALLBACK_IMG = {
@@ -480,7 +487,10 @@
     }
     if (!response.ok) {
       const message = (body && (body.message || body.error)) || `Request failed (${response.status})`;
-      throw new Error(message);
+      const error = new Error(message);
+      error.status = response.status;
+      error.code = body && body.error ? body.error : '';
+      throw error;
     }
     return body;
   }
@@ -642,6 +652,12 @@
       return;
     }
     const key = API.config.cards.publishableKey;
+    if (API.orderCode && API.intentFor !== sig) {
+      const oldCode = API.orderCode;
+      clearActiveOrderState();
+      clearCheckoutSnapshot();
+      cancelOrderOnServer(oldCode);
+    }
     API.creatingOrder = true;
     try {
       if (!API.stripe || API.stripeKey !== key) {
@@ -661,19 +677,13 @@
       API.stripeErrorMsg = '';
       API.elements = API.stripe.elements({
         clientSecret: API.clientSecret,
-        appearance: {
-          theme: 'night',
-          variables: {
-            colorPrimary: '#6fa7ff',
-            colorBackground: '#16181c',
-            colorText: '#e8eaf0',
-            colorDanger: '#ff9c9c',
-            borderRadius: '12px',
-            fontFamily: 'Inter, Manrope, sans-serif',
-          },
-        },
+        appearance: stripeElementsAppearance(),
       });
       API.creatingOrder = false;
+      API.orderExpiresAt = Date.parse(order.expiresAt) || Date.now() + 15 * 60 * 1000;
+      saveCheckoutSnapshot(order.code);
+      setCheckoutPath(order.code);
+      startOrderTimer();
       render();
       mountStripeElements();
     } catch (error) {
@@ -773,6 +783,242 @@
     API.pollCode = '';
   }
 
+  function stripeElementsAppearance() {
+    return {
+      theme: 'night',
+      variables: {
+        colorPrimary: '#6fa7ff',
+        colorBackground: '#16181c',
+        colorText: '#e8eaf0',
+        colorDanger: '#ff9c9c',
+        borderRadius: '12px',
+        fontFamily: 'Inter, Manrope, sans-serif',
+      },
+    };
+  }
+
+  const CHECKOUT_SNAPSHOT_KEY = 'boostsplug_preview_checkout_v1';
+
+  function saveCheckoutSnapshot(code) {
+    if (!code) return;
+    try {
+      window.localStorage.setItem(
+        CHECKOUT_SNAPSHOT_KEY,
+        JSON.stringify({
+          code,
+          method: state.method,
+          coin: state.coin,
+          cart: state.cart,
+          promo: state.promo,
+          promoInput: state.promoInput,
+          customer: state.customer,
+          discord: state.discord,
+          confirms: state.confirms,
+          country: state.country,
+          savedAt: Date.now(),
+        })
+      );
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function clearCheckoutSnapshot() {
+    try {
+      window.localStorage.removeItem(CHECKOUT_SNAPSHOT_KEY);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function readCheckoutSnapshot(code) {
+    try {
+      const raw = window.localStorage.getItem(CHECKOUT_SNAPSHOT_KEY);
+      if (!raw) return null;
+      const snap = JSON.parse(raw);
+      return snap && snap.code === code ? snap : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function restoreCheckoutSnapshot(snap) {
+    if (!snap) return;
+    state.cart = normalizeCart(snap.cart || []);
+    state.promo = snap.promo || '';
+    state.promoInput = snap.promoInput || '';
+    state.customer = normalizeCustomer(snap.customer || null);
+    if (snap.discord) state.discord = { ...initialDiscord, ...snap.discord, connecting: false };
+    state.confirms = { user: false, kick: false, move: false, apply: false, terms: false, ...(snap.confirms || {}) };
+    if (snap.country) state.country = snap.country;
+    state.method = snap.method === 'crypto' ? 'crypto' : 'card';
+    state.coin = snap.coin || '';
+    state.checkoutStep = 2;
+    state.checkoutOrderCode = snap.code;
+    saveCart();
+    savePromo();
+    saveCustomer();
+    saveDiscord();
+  }
+
+  function setCheckoutPath(code) {
+    const target = `/checkout/${encodeURIComponent(code)}`;
+    if (window.location.pathname !== target) window.history.pushState(null, '', target);
+  }
+
+  function clearCheckoutPath() {
+    if (window.location.pathname.startsWith('/checkout')) window.history.replaceState(null, '', '/checkout');
+  }
+
+  function stopOrderTimer() {
+    if (API.timerInterval) {
+      window.clearInterval(API.timerInterval);
+      API.timerInterval = 0;
+    }
+  }
+
+  function startOrderTimer() {
+    stopOrderTimer();
+    if (!API.orderExpiresAt) return;
+    updateOrderTimer();
+    API.timerInterval = window.setInterval(updateOrderTimer, 1000);
+  }
+
+  function updateOrderTimer() {
+    const remaining = Math.max(0, (API.orderExpiresAt || 0) - Date.now());
+    const mins = Math.floor(remaining / 60000);
+    const secs = Math.floor((remaining % 60000) / 1000);
+    const label = document.getElementById('pay-timer');
+    if (label) label.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    const bar = document.getElementById('pay-timer-bar');
+    if (bar) bar.classList.toggle('low', remaining <= 120000);
+    if (API.orderExpiresAt && remaining <= 0) handleOrderExpired();
+  }
+
+  function cancelOrderOnServer(code) {
+    if (!code || !API.online) return;
+    apiFetch(`/api/public/orders/${encodeURIComponent(code)}/cancel`, { method: 'POST' }).catch(() => undefined);
+  }
+
+  function clearActiveOrderState() {
+    stopOrderTimer();
+    stopCryptoPolling();
+    API.orderCode = '';
+    API.clientSecret = '';
+    API.elements = null;
+    API.paymentElement = null;
+    API.cardNumber = null;
+    API.intentFor = '';
+    API.creatingOrder = false;
+    API.stripeFailedSig = '';
+    API.stripeErrorMsg = '';
+    API.orderExpiresAt = 0;
+    API.cryptoOrder = { code: '', sig: '', creating: false, error: '' };
+  }
+
+  function cancelPendingOrder() {
+    const code = API.orderCode || API.cryptoOrder.code;
+    clearActiveOrderState();
+    clearCheckoutSnapshot();
+    clearCheckoutPath();
+    if (code) cancelOrderOnServer(code);
+  }
+
+  function handleOrderExpired() {
+    const code = API.orderCode || API.cryptoOrder.code;
+    clearActiveOrderState();
+    clearCheckoutSnapshot();
+    if (code) cancelOrderOnServer(code);
+    stopCryptoConfirming();
+    state.processing = false;
+    state.error = '';
+    state.orderExpired = true;
+    state.orderRestoreError = '';
+    state.resumeLoading = false;
+    state.checkoutOrderCode = '';
+    state.checkoutStep = 2;
+    clearCheckoutPath();
+    render();
+  }
+
+  async function resumeCheckoutOrder(code) {
+    if (state.view !== 'checkout' || !code) return;
+    API.resumingCode = code;
+    state.checkoutOrderCode = code;
+    state.orderExpired = false;
+    state.orderRestoreError = '';
+    state.resumeLoading = true;
+    state.error = '';
+    render();
+    try {
+      const snap = readCheckoutSnapshot(code);
+      const pub = await apiFetch(`/api/public/orders/${encodeURIComponent(code)}`);
+      if (state.view !== 'checkout' || API.resumingCode !== code) return;
+      if (pub.status === 'paid') {
+        state.resumeLoading = false;
+        API.resumingCode = '';
+        finishServerOrder(code);
+        return;
+      }
+      if (!snap) {
+        state.resumeLoading = false;
+        API.resumingCode = '';
+        state.checkoutOrderCode = '';
+        state.orderRestoreError = 'This order was started in another browser or the checkout session expired. Please start a new order.';
+        state.orderExpired = true;
+        render();
+        return;
+      }
+      restoreCheckoutSnapshot(snap);
+      state.checkoutStep = 2;
+      state.orderExpired = false;
+      state.resumeLoading = false;
+      API.resumingCode = '';
+      API.orderExpiresAt = Date.parse(pub.expiresAt) || Date.now() + 15 * 60 * 1000;
+      if (state.method === 'crypto') {
+        if (!API.config || !API.config.crypto || !API.config.crypto.ready || !serverCoin(state.coin)) {
+          throw new Error('Crypto payments are not available anymore.');
+        }
+        API.cryptoOrder = { code, sig: checkoutSignature('crypto'), creating: false, error: '' };
+        startOrderTimer();
+        render();
+        startCryptoPolling();
+        return;
+      }
+      if (!cardsReady()) throw new Error('Card payments are not available anymore.');
+      const key = API.config.cards.publishableKey;
+      if (!window.Stripe) throw new Error('Stripe.js failed to load. Reload the page.');
+      if (!API.stripe || API.stripeKey !== key) {
+        API.stripe = window.Stripe(key);
+        API.stripeKey = key;
+      }
+      API.orderCode = code;
+      API.clientSecret = pub.paymentClientSecret || '';
+      API.intentFor = checkoutSignature('cards');
+      API.stripeFailedSig = '';
+      API.stripeErrorMsg = '';
+      API.creatingOrder = false;
+      API.elements = API.stripe.elements({ clientSecret: API.clientSecret, appearance: stripeElementsAppearance() });
+      startOrderTimer();
+      render();
+      mountStripeElements();
+    } catch (error) {
+      if (API.resumingCode !== code) return;
+      API.resumingCode = '';
+      state.resumeLoading = false;
+      clearCheckoutSnapshot();
+      state.checkoutOrderCode = '';
+      state.orderRestoreError = '';
+      state.orderExpired = true;
+      if (error && (error.status === 410 || error.status === 404 || error.code === 'order_expired')) {
+        clearCheckoutPath();
+      } else {
+        state.orderRestoreError = error instanceof Error ? error.message : 'Could not restore this order.';
+      }
+      render();
+    }
+  }
+
   function resetCryptoOrder() {
     stopCryptoPolling();
     API.cryptoOrder = { code: '', sig: '', creating: false, error: '' };
@@ -814,6 +1060,12 @@
     if (!confirmationList(cartItems()).every((c) => !!state.confirms[c.id])) return;
     if (!cryptoReadyFor(state.coin)) return;
     const sig = checkoutSignature('crypto');
+    if (API.cryptoOrder.code && API.cryptoOrder.sig !== sig) {
+      const oldCode = API.cryptoOrder.code;
+      API.cryptoOrder = { code: '', sig: '', creating: false, error: '' };
+      clearCheckoutSnapshot();
+      cancelOrderOnServer(oldCode);
+    }
     if (API.cryptoOrder.sig === sig) {
       if (!API.cryptoOrder.error) startCryptoPolling();
       return;
@@ -823,10 +1075,12 @@
     try {
       const res = await apiFetch('/api/public/checkout', { method: 'POST', body: JSON.stringify(checkoutPayload('crypto')) });
       API.cryptoOrder = { code: res.order.code, sig, creating: false, error: '' };
-      if (state.error) {
-        state.error = '';
-        render();
-      }
+      API.orderExpiresAt = Date.parse(res.order.expiresAt) || Date.now() + 15 * 60 * 1000;
+      saveCheckoutSnapshot(res.order.code);
+      setCheckoutPath(res.order.code);
+      startOrderTimer();
+      state.error = '';
+      render();
       startCryptoPolling();
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not start the crypto order.';
@@ -895,6 +1149,14 @@
   function finishServerOrder(code) {
     stopCryptoPolling();
     stopCryptoConfirming();
+    stopOrderTimer();
+    clearCheckoutSnapshot();
+    API.orderExpiresAt = 0;
+    API.resumingCode = '';
+    state.orderExpired = false;
+    state.orderRestoreError = '';
+    state.resumeLoading = false;
+    state.checkoutOrderCode = '';
     API.orderCode = '';
     API.clientSecret = '';
     API.elements = null;
@@ -1206,35 +1468,67 @@
   /* -------------------------------- routing ------------------------------- */
 
   function parseHash() {
-    const raw = (window.location.hash || '#/').replace(/^#/, '') || '/';
+    const raw = (window.location.hash || '').replace(/^#/, '');
     if (raw.startsWith('/delivery/')) {
       return { view: 'delivery', code: decodeURIComponent(raw.slice('/delivery/'.length)) };
     }
-    if (raw.startsWith('/checkout')) return { view: 'checkout', code: '' };
     if (raw.startsWith('/cart')) return { view: 'cart', code: '' };
+    const pathMatch = /^\/checkout\/([^/]+)\/?$/.exec(window.location.pathname || '');
+    if (pathMatch && (raw === '' || raw.startsWith('/checkout'))) {
+      return { view: 'checkout', code: decodeURIComponent(pathMatch[1]) };
+    }
+    if (raw.startsWith('/checkout') || window.location.pathname === '/checkout' || window.location.pathname === '/checkout/') {
+      return { view: 'checkout', code: '' };
+    }
     return { view: 'shop', code: '' };
   }
 
   function applyRoute() {
     const route = parseHash();
     state.view = route.view;
-    state.deliveryCode = route.code;
+    state.deliveryCode = route.view === 'delivery' ? route.code : '';
     state.cartOpen = false;
     state.error = '';
     state.promoError = '';
     if (route.view !== 'checkout') {
-      stopCryptoConfirming();
-      state.cryptoStatus = 'waiting';
+      state.resumeLoading = false;
+      state.checkoutOrderCode = '';
+      state.orderExpired = false;
+      state.orderRestoreError = '';
       state.confirmGot = 0;
+      if (API.orderCode || API.cryptoOrder.code) cancelPendingOrder();
+      else if (API.orderExpiresAt) clearActiveOrderState();
+      state.cryptoStatus = 'waiting';
       state.processing = false;
+      stopCryptoConfirming();
+      if (window.location.pathname.startsWith('/checkout/')) {
+        window.history.replaceState(null, '', '/' + (window.location.hash || '#/'));
+      }
+    }
+    if (route.view === 'checkout' && route.code) {
+      void resumeCheckoutOrder(route.code);
+      return;
+    }
+    if (route.view === 'checkout') {
+      state.checkoutOrderCode = '';
+      state.resumeLoading = false;
+      state.orderExpired = false;
+      state.orderRestoreError = '';
+      API.resumingCode = '';
     }
     render();
     window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
   }
 
   function go(hash) {
-    if (window.location.hash === hash) applyRoute();
-    else window.location.hash = hash;
+    const target = hash || '#/';
+    if (window.location.pathname.startsWith('/checkout')) {
+      window.history.pushState(null, '', '/' + target);
+      applyRoute();
+      return;
+    }
+    if (window.location.hash === target) applyRoute();
+    else window.location.hash = target;
   }
 
   /* --------------------------------- header ------------------------------- */
@@ -1760,6 +2054,32 @@
   let lastCheckoutStep = 0;
 
   function checkoutHTML() {
+    if (state.resumeLoading) {
+      return `
+        <main class="checkout-page">
+          <div class="checkout-topbar">
+            <a class="back-link" href="#/" data-action="back-shop">${ic('arrowLeft', 14)} Back to shopping</a>
+          </div>
+          <div class="empty-page">
+            <span class="spinner" style="margin:0 auto 14px"></span>
+            <h1>Restoring your order…</h1>
+            <p>Loading pending order <code>${esc(state.checkoutOrderCode || '')}</code>.</p>
+          </div>
+        </main>`;
+    }
+    if (state.orderExpired) {
+      return `
+        <main class="checkout-page">
+          <div class="checkout-topbar">
+            <a class="back-link" href="#/" data-action="back-shop">${ic('arrowLeft', 14)} Back to shopping</a>
+          </div>
+          <div class="empty-page">
+            <h1>${state.orderRestoreError ? 'Order could not be restored' : 'Payment window expired'}</h1>
+            <p>${esc(state.orderRestoreError || 'The 15-minute payment window for this order has ended and the order was automatically removed. Start a new order to continue.')}</p>
+            <button type="button" class="btn btn-blue" data-action="restart-order">${ic('arrowRight', 15)} Start a new order</button>
+          </div>
+        </main>`;
+    }
     const previewStep = state.checkoutStep === 2 ? 2 : 1;
     const totals = computeTotals(previewStep === 2 ? state.method : 'display');
     if (totals.items.length === 0) {
@@ -1925,6 +2245,10 @@
          <button type="button" class="pay-change" data-action="change-method">${ic('swap', 13)}<span>${changeLabel}</span></button>`
       : `<div class="pay-options">${payOptionCryptoHTML(false)}${payOptionCardHTML(false)}</div>`;
 
+    const orderTimerHTML =
+      API.orderExpiresAt && (API.orderCode || API.cryptoOrder.code)
+        ? `<div class="pay-timer-bar" id="pay-timer-bar">${ic('clock', 14)}<span>Complete payment within</span><b id="pay-timer">15:00</b></div>`
+        : '';
     const paymentStepHTML = `
       <div class="secure-heading">
         <h2>Payment method</h2>
@@ -1932,6 +2256,8 @@
       </div>
 
       ${payOptionsHTML}
+
+      ${orderTimerHTML}
 
       ${state.method === 'crypto' && !state.coin ? coinGridHTML() : ''}
       ${
@@ -2318,6 +2644,7 @@
     renderCart();
     syncHeroReadMore();
     initHeadDots();
+    if (API.orderExpiresAt && document.getElementById('pay-timer')) updateOrderTimer();
     if (state.view === 'checkout' && state.checkoutStep === 2) {
       if (state.method === 'card') window.setTimeout(syncStripeCheckout, 0);
       if (state.method === 'crypto' && state.coin) window.setTimeout(ensureCryptoOrder, 0);
@@ -2363,6 +2690,7 @@
     const value = (input ? input.value : state.promoInput).trim().toUpperCase();
     state.promoInput = value;
     if (!value) {
+      if (state.promo) cancelPendingOrder();
       state.promo = '';
       state.promoError = '';
       savePromo();
@@ -2370,6 +2698,7 @@
       return;
     }
     if (value in PROMO_CODES) {
+      if (state.promo !== value) cancelPendingOrder();
       state.promo = value;
       state.promoError = '';
       savePromo();
@@ -2679,6 +3008,7 @@
       render();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else if (action === 'goto-details') {
+      cancelPendingOrder();
       state.checkoutStep = 1;
       state.error = '';
       state.detailsError = '';
@@ -2690,6 +3020,7 @@
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else if (action === 'step-details') {
       if (state.checkoutStep === 2) {
+        cancelPendingOrder();
         state.checkoutStep = 1;
         state.error = '';
         state.detailsError = '';
@@ -2735,6 +3066,7 @@
     } else if (action === 'remove-item') {
       removeItem(target.dataset.id);
     } else if (action === 'goto-checkout') {
+      cancelPendingOrder();
       state.method = '';
       state.coin = '';
       state.cartOpen = false;
@@ -2748,6 +3080,7 @@
     } else if (action === 'select-method') {
       const method = target.dataset.method;
       if (method === 'crypto' || method === 'card') {
+        cancelPendingOrder();
         resetCryptoFlow();
         state.processing = false;
         state.method = method;
@@ -2756,6 +3089,7 @@
         render();
       }
     } else if (action === 'change-method') {
+      cancelPendingOrder();
       resetCryptoFlow();
       state.processing = false;
       state.error = '';
@@ -2773,6 +3107,7 @@
         toast(`${coinId.toUpperCase()} is not configured in the store settings.`, 'err');
         return;
       }
+      cancelPendingOrder();
       resetCryptoFlow();
       state.processing = false;
       state.error = '';
@@ -2787,6 +3122,19 @@
         const expanded = copy.classList.toggle('expanded');
         target.textContent = expanded ? 'Read less' : 'Read more';
       }
+    } else if (action === 'restart-order') {
+      state.orderExpired = false;
+      state.orderRestoreError = '';
+      state.checkoutOrderCode = '';
+      state.resumeLoading = false;
+      state.checkoutStep = 1;
+      state.method = '';
+      state.coin = '';
+      clearCheckoutSnapshot();
+      clearActiveOrderState();
+      clearCheckoutPath();
+      render();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } else if (action === 'stripe-retry') {
       API.stripeFailedSig = '';
       API.stripeErrorMsg = '';
@@ -2940,6 +3288,7 @@
   /* ---------------------------------- boot -------------------------------- */
 
   window.addEventListener('hashchange', applyRoute);
+  window.addEventListener('popstate', applyRoute);
   window.addEventListener('resize', syncHeroReadMore);
   window.addEventListener('resize', () => {
     clearTimeout(headDotsResizeTimer);

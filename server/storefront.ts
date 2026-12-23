@@ -117,6 +117,7 @@ export interface PublicOrder {
   crypto: PublicCoin[] | null;
   delivered: boolean;
   country: string;
+  expiresAt: string;
 }
 
 function paymentMethodLabel(settings: Settings, method: string): string {
@@ -166,6 +167,10 @@ export async function toPublicOrder(app: AppDb, order: Order): Promise<PublicOrd
     crypto: cryptoCoins,
     delivered,
     country: order.country || '',
+    expiresAt:
+      order.status === 'pending'
+        ? new Date(Date.parse(order.createdAt) + 15 * 60 * 1000).toISOString()
+        : '',
   };
 }
 
@@ -219,6 +224,20 @@ export interface StripePaymentIntentStatus {
   status: string;
   amount: number;
   currency: string;
+}
+
+export async function cancelStripePaymentIntent(settings: Settings, paymentIntentId: string): Promise<void> {
+  const stripe = settings.gateways.stripe;
+  const secret = stripe.secretKey.trim();
+  if (!stripe.enabled || !secret || !paymentIntentId.startsWith('pi_')) return;
+  await fetch(`${stripeApiBase()}/v1/payment_intents/${encodeURIComponent(paymentIntentId)}/cancel`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${secret}`,
+      'User-Agent': 'ClenzAdmin/1.0',
+    },
+    signal: AbortSignal.timeout(8000),
+  }).catch(() => undefined);
 }
 
 export async function retrieveStripePaymentIntent(

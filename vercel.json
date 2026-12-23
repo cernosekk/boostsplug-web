@@ -11,6 +11,8 @@
   },
   "rewrites": [
     { "source": "/api/:path*", "destination": "/api?__p=:path*" },
+    { "source": "/checkout", "destination": "/index.html" },
+    { "source": "/checkout/:orderId", "destination": "/index.html" },
     { "source": "/admin", "destination": "/admin/index.html" },
     { "source": "/admin/products", "destination": "/admin/index.html" },
     { "source": "/admin/orders", "destination": "/admin/index.html" },

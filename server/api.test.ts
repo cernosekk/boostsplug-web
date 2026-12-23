@@ -1589,3 +1589,113 @@ test('vercel readiness: storefront cart pricing, multi-item orders, admin auth, 
     });
   }
 });
+
+test('pending orders: 15 min expiry, lazy purge and cancel endpoint', async () => {
+  const originalGateways = (await api('/api/settings')).body.gateways;
+  const previousCron = process.env.CRON_SECRET;
+  const product = await createProductApi({ name: 'TTL Product', category: 'Claims', priceCents: 500 });
+  const productId = product.body.id as string;
+  let secondProductId = '';
+  try {
+    await api(`/api/products/${productId}/stock-items`, {
+      method: 'POST',
+      body: JSON.stringify({ items: ['ttl-1', 'ttl-2', 'ttl-3', 'ttl-4', 'ttl-5', 'ttl-6', 'ttl-7', 'ttl-8'] }),
+    });
+    await api('/api/settings/gateways/crypto', {
+      method: 'PUT',
+      body: JSON.stringify({
+        enabled: true,
+        coins: [
+          { id: 'btc', enabled: false, xpub: '' },
+          { id: 'eth', enabled: false, xpub: '' },
+          { id: 'usdt', enabled: false, xpub: '' },
+          { id: 'sol', enabled: false, xpub: '' },
+          { id: 'ltc', enabled: true, xpub: 'ltc1qttltest' },
+        ],
+      }),
+    });
+    const checkoutCrypto = (body: Record<string, unknown>) =>
+      api('/api/public/checkout', {
+        method: 'POST',
+        body: JSON.stringify({
+          productId,
+          quantity: 1,
+          customerName: 'TTL Buyer',
+          customerEmail: 'ttl@example.com',
+          paymentMethod: 'crypto',
+          ...body,
+        }),
+      });
+
+    const first = await checkoutCrypto({});
+    assert.equal(first.status, 201);
+    const firstCode = first.body.order.code as string;
+    const expiresAt = Date.parse(first.body.order.expiresAt);
+    assert.ok(Number.isFinite(expiresAt));
+    const windowMs = expiresAt - Date.parse(first.body.order.createdAt);
+    assert.ok(windowMs > 14 * 60 * 1000 && windowMs <= 15 * 60 * 1000 + 1000, `unexpected payment window ${windowMs}`);
+
+    // expire the order by moving createdAt 20 minutes back -> GET returns 410 and removes it
+    await db.db.collection('orders').updateOne({ publicCode: firstCode }, { $set: { createdAt: new Date(Date.now() - 20 * 60 * 1000).toISOString() } });
+    const expiredGet = await api(`/api/public/orders/${firstCode}`);
+    assert.equal(expiredGet.status, 410);
+    assert.equal(expiredGet.body.error, 'order_expired');
+    assert.equal((await api(`/api/public/orders/${firstCode}`)).status, 404);
+    assert.equal(((await api('/api/orders')).body as any[]).some((o) => o.publicCode === firstCode), false);
+
+    // sync on an expired pending order behaves the same
+    const secondExpired = await checkoutCrypto({});
+    const secondExpiredCode = secondExpired.body.order.code as string;
+    await db.db.collection('orders').updateOne({ publicCode: secondExpiredCode }, { $set: { createdAt: new Date(Date.now() - 16 * 60 * 1000).toISOString() } });
+    const expiredSync = await api(`/api/public/orders/${secondExpiredCode}/sync`, { method: 'POST' });
+    assert.equal(expiredSync.status, 410);
+    assert.equal((await api(`/api/public/orders/${secondExpiredCode}`)).status, 404);
+
+    // explicit cancel removes fresh pending order
+    const cancellable = await checkoutCrypto({});
+    const cancelCode = cancellable.body.order.code as string;
+    const cancelled = await api(`/api/public/orders/${cancelCode}/cancel`, { method: 'POST' });
+    assert.equal(cancelled.status, 200);
+    assert.equal(cancelled.body.removed, true);
+    assert.equal((await api(`/api/public/orders/${cancelCode}`)).status, 404);
+
+    // paid order cannot be cancelled
+    const paidOrder = await checkoutCrypto({});
+    const paidCode = paidOrder.body.order.code as string;
+    const adminOrder = ((await api('/api/orders')).body as any[]).find((o) => o.publicCode === paidCode);
+    await api(`/api/orders/${adminOrder.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'paid' }) });
+    assert.equal((await api(`/api/public/orders/${paidCode}/cancel`, { method: 'POST' })).status, 409);
+
+    // creating another order purges expired pending ones automatically
+    const stale = await checkoutCrypto({});
+    const staleCode = stale.body.order.code as string;
+    await db.db.collection('orders').updateOne({ publicCode: staleCode }, { $set: { createdAt: new Date(Date.now() - 25 * 60 * 1000).toISOString() } });
+    secondProductId = (await createProductApi({ name: 'TTL Product 2', category: 'Claims', priceCents: 400 })).body.id as string;
+    await api(`/api/products/${secondProductId}/stock-items`, { method: 'POST', body: JSON.stringify({ items: ['ttl2-1', 'ttl2-2'] }) });
+    const fresh = await checkoutCrypto({ productId: secondProductId });
+    assert.equal(fresh.status, 201);
+    assert.equal(((await api('/api/orders')).body as any[]).some((o) => o.publicCode === staleCode), false);
+
+    // cron reminder run reports purged expired orders too
+    const staleCron = await checkoutCrypto({});
+    const staleCronCode = staleCron.body.order.code as string;
+    await db.db.collection('orders').updateOne({ publicCode: staleCronCode }, { $set: { createdAt: new Date(Date.now() - 30 * 60 * 1000).toISOString() } });
+    process.env.CRON_SECRET = 'ttl-cron-secret';
+    const cron = await api('/api/cron/reminders', { headers: { Authorization: 'Bearer ttl-cron-secret' } });
+    assert.equal(cron.status, 200);
+    assert.ok(cron.body.purgedOrders >= 1);
+    assert.equal(((await api('/api/orders')).body as any[]).some((o) => o.publicCode === staleCronCode), false);
+  } finally {
+    if (previousCron === undefined) delete process.env.CRON_SECRET;
+    else process.env.CRON_SECRET = previousCron;
+    await api(`/api/products/${productId}`, { method: 'DELETE' });
+    if (secondProductId) await api(`/api/products/${secondProductId}`, { method: 'DELETE' });
+    await api('/api/settings/gateways/crypto', {
+      method: 'PUT',
+      body: JSON.stringify({
+        enabled: originalGateways.crypto.enabled,
+        coins: originalGateways.crypto.coins.map((coin: any) => ({ id: coin.id, enabled: coin.enabled, xpub: coin.xpub })),
+      }),
+    });
+  }
+});
