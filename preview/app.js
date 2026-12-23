@@ -588,16 +588,11 @@
     if (walletMount && walletMount.dataset.mounted !== '1') {
       walletMount.dataset.mounted = '1';
       try {
-        const ua = navigator.userAgent || '';
-        const isOpera = /OPR\/|Opera/i.test(ua);
-        const isFirefox = /Firefox\//i.test(ua);
-        const isBrave = Boolean(navigator.brave);
-        const canForceGooglePay = !isOpera && !isFirefox && !isBrave;
         const express = API.elements.create('expressCheckout', {
           buttonType: { applePay: 'plain', googlePay: 'plain' },
           buttonHeight: 48,
           buttonTheme: { applePay: 'white', googlePay: 'white' },
-          paymentMethods: { googlePay: canForceGooglePay ? 'always' : 'auto', applePay: 'auto', link: 'never' },
+          paymentMethods: { googlePay: 'always', applePay: 'auto', link: 'never' },
         });
         express.on('ready', (event) => {
           const methods = event && event.availablePaymentMethods ? Object.keys(event.availablePaymentMethods).filter((key) => event.availablePaymentMethods[key]) : [];
