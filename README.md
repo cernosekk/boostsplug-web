@@ -204,7 +204,7 @@ Projekt je připravený na jedno nasazení na Vercelu:
 | --- | --- | --- |
 | `/` | Boostsplug storefront (statické HTML/CSS/JS z `preview/`) | `preview/` → `dist/` |
 | `/admin` | Admin dashboard (React + Vite, History API router s base `/admin/`) | `src/` → `dist/admin/` |
-| `/api/*` | Express API (produkty, objednávky, Stripe, doručení, notifikace) jako serverless funkce (catch-all route) | `api/[...path].js` → `dist-server/` |
+| `/api/*` | Express API (produkty, objednávky, Stripe, doručení, notifikace) jako serverless funkce (catch-all route) | `api/index.js` + rewrite `/api/:path*` → `/api` (předává původní cestu v `?__p=`) → `dist-server/` |
 | `/img/*` | Obrázky dashboardu a produktů | `public/img/` → `dist/img/` |
 | `/api/cron/reminders` | Cron pro renewal reminders (Vercel Cron) | `vercel.json` → `crons` |
 
@@ -257,5 +257,5 @@ Poznámky:
 - Discord přihlášení v storefrontu je zatím mock profil (jméno/e-mail z `preview/app.js`); objednávka posílá `customerName`, `customerEmail` a `customerDiscordId` do API. Pro reálné Discord OAuth je potřeba doplnit OAuth flow (server zatím nemá Discord login endpoint).
 - Admin API je chráněné Basic auth, pokud je nastavíš `ADMIN_USER`/`ADMIN_PASSWORD`; veřejné (`/api/public/*`, `/api/webhooks/*`, `/api/cron/*`) zůstávají bez Basic auth (webhook má Stripe podpis, cron `CRON_SECRET`).
 - Vercel Hobby dovoluje cron jen 1× denně; plán `0 6 * * *` v `vercel.json` jde změnit (na Pro častěji). Reminder logika je idempotentní.
-- `api/[...path].js` cachuje připojení k MongoDB mezi invokacemi (cold start = `openDb()` + `createApp()`), takže teplé requesty neznovu neotevírají klienta.
+- `api/index.js` cachuje připojení k MongoDB mezi invokacemi (cold start = `openDb()` + `createApp()`), takže teplé requesty neznovu neotevírají klienta.
 - Po změnách v `vercel.json` nebo funkcích je potřeba nový deploy; statické soubory `dist/` se staví při každém deployi.
