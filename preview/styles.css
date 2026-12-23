@@ -8256,3 +8256,26 @@ button.step-pill:active {
 .stripe-name-field input {
   height: 54px !important;
 }
+/* Wallet buttons centered */
+#stripe-wallet-row {
+  display: block !important;
+}
+
+#stripe-wallet-fallback.wallet-row-inner {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+#stripe-wallet-fallback .wallet-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 200px;
+}
+
+#stripe-wallet-mount {
+  max-width: 420px;
+  margin: 0 auto;
+}
