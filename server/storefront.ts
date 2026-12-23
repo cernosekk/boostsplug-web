@@ -175,6 +175,7 @@ export interface StripeCheckoutSession {
 export async function createStripePaymentIntent(
   settings: Settings,
   order: Order,
+  options: { cardOnly?: boolean } = {},
 ): Promise<StripeCheckoutSession> {
   const stripe = settings.gateways.stripe;
   if (!stripe.enabled) throw new Error('Card payments are disabled.');
@@ -183,7 +184,8 @@ export async function createStripePaymentIntent(
   const params = new URLSearchParams();
   params.set('amount', String(order.totalCents));
   params.set('currency', 'eur');
-  params.set('automatic_payment_methods[enabled]', 'true');
+  if (options.cardOnly) params.set('payment_method_types[0]', 'card');
+  else params.set('automatic_payment_methods[enabled]', 'true');
   params.set('receipt_email', order.customerEmail);
   params.set('description', `Order ${order.publicCode}`);
   params.set('metadata[order_code]', order.publicCode);

@@ -1470,6 +1470,25 @@ test('vercel readiness: storefront cart pricing, multi-item orders, admin auth, 
     assert.equal(stripeBody.get('amount'), '1390');
     assert.equal(stripeBody.get('metadata[order_code]'), cardOrder.body.order.code);
 
+    // card_elements mode: PI restricted to card only (no Link / redirect methods) so the storefront can use split Card Elements
+    const elementsCheckout = await api('/api/public/checkout', {
+      method: 'POST',
+      body: JSON.stringify({
+        productId: first.body.id,
+        quantity: 1,
+        pricing: 'storefront',
+        cardMode: 'card_elements',
+        customerName: 'Elements Buyer',
+        customerEmail: 'elements@example.com',
+        paymentMethod: 'cards',
+      }),
+    });
+    assert.equal(elementsCheckout.status, 201);
+    const elementsBody = new URLSearchParams(requests[requests.length - 1]!.body);
+    assert.equal(elementsBody.get('payment_method_types[0]'), 'card');
+    assert.equal(elementsBody.get('automatic_payment_methods[enabled]'), null);
+    assert.equal(elementsBody.get('amount'), '1040');
+
     // crypto storefront pricing: 1000 - 85% discount = 150, custom ltc address exposed
     const cryptoOrder = await api('/api/public/checkout', {
       method: 'POST',

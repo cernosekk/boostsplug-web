@@ -179,6 +179,7 @@ const publicCheckoutSchema = z
     items: z.array(publicCheckoutItemSchema).min(1, 'Add at least one product').max(20, 'Too many products').optional(),
     promoCode: z.string().trim().max(40, 'Promo code is too long').optional(),
     pricing: z.enum(['list', 'storefront']).optional(),
+    cardMode: z.enum(['payment_element', 'card_elements']).optional(),
     customerName: z.string().trim().min(1, 'Name is required').max(120, 'Name is too long'),
     customerEmail: z.string().trim().email('Enter a valid email').max(200, 'Email is too long'),
     customerDiscordId: contactIdSchema.optional(),
@@ -1018,7 +1019,9 @@ export function createApp(db: AppDb, options: CreateAppOptions = {}): express.Ex
       });
       if (data.paymentMethod === 'cards') {
         try {
-          const session = await createStripePaymentIntent(settings, order);
+          const session = await createStripePaymentIntent(settings, order, {
+            cardOnly: data.cardMode === 'card_elements',
+          });
           order = (await setOrderPayment(db, order.id, '', session.id, session.clientSecret)) ?? order;
         } catch (error) {
           await deleteOrder(db, order.id);

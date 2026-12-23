@@ -8089,3 +8089,84 @@ button.step-pill:active {
   width: 78px;
   height: 78px;
 }
+/* ====================================================================== */
+/* Stripe split Card Elements styled like the original card fields         */
+/* ====================================================================== */
+
+.stripe-wallet-row[hidden],
+#stripe-wallet-divider[hidden] {
+  display: none !important;
+}
+
+.wallet-row.stripe-wallet-row {
+  display: block;
+}
+
+.stripe-wallet-mount {
+  width: 100%;
+  min-height: 0;
+}
+
+.stripe-fields {
+  margin-top: 2px;
+}
+
+.stripe-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 52px;
+  padding: 0 12px;
+  background: #16181c;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 12px;
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.stripe-field.ff-focus,
+.stripe-field:focus-within {
+  border-color: #6fa7ff;
+  box-shadow: 0 0 0 3px rgba(111, 167, 255, 0.16);
+}
+
+.stripe-field .ff-label {
+  top: 9px;
+  left: 13px;
+  transform: none;
+  color: #8b8f99;
+  font: 600 9.5px var(--body);
+  letter-spacing: 0.04em;
+}
+
+.stripe-field .stripe-el {
+  width: 100%;
+  padding-top: 17px;
+}
+
+.stripe-field-number {
+  padding-left: 36px;
+}
+
+.stripe-field-number .ff-label {
+  left: 36px;
+}
+
+.stripe-field-number .stripe-in-ic {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(4px);
+  color: var(--faint);
+  display: flex;
+  pointer-events: none;
+}
+
+.stripe-field .stripe-el .__PrivateStripeElement {
+  margin: 0 !important;
+}
+
+#stripe-card-msg {
+  margin-top: 10px;
+}

@@ -394,6 +394,7 @@
       customerEmail: state.customer.email || state.discord.email || 'customer@example.com',
       customerDiscordId: state.discord.connected ? state.discord.id : undefined,
       paymentMethod: method,
+      ...(method === 'cards' ? { cardMode: 'card_elements' } : {}),
     };
   }
 
@@ -414,21 +415,90 @@
     el.style.display = message ? '' : 'none';
   }
 
-  function mountStripeElement() {
-    if (!API.elements) return;
-    const mount = document.getElementById('stripe-card-mount');
-    if (!mount) return;
-    if (mount.dataset.mounted === '1' && API.paymentElement) return;
+  function stripeElementStyle() {
+    return {
+      base: {
+        color: '#e8eaf0',
+        fontFamily: 'Inter, Manrope, sans-serif',
+        fontSize: '13px',
+        fontWeight: '500',
+        '::placeholder': { color: '#7c8595' },
+      },
+      invalid: { color: '#ff9c9c', iconColor: '#ff9c9c' },
+    };
+  }
+
+  function bindStripeField(wrapId, element) {
+    const wrap = document.getElementById(wrapId);
+    if (!wrap) return;
+    element.on('focus', () => wrap.classList.add('ff-focus'));
+    element.on('blur', () => wrap.classList.remove('ff-focus'));
+    element.on('change', (event) => {
+      if (event && event.error) setStripeMessage(event.error.message);
+      else setStripeMessage('');
+    });
+  }
+
+  function createStripeCardElement(kind, mountId, wrapId, extra) {
+    const mount = document.getElementById(mountId);
+    if (!mount) return null;
     mount.innerHTML = '';
-    mount.dataset.mounted = '1';
-    try {
-      const element = API.elements.create('payment');
-      element.mount(mount);
-      API.paymentElement = element;
-    } catch (error) {
-      mount.dataset.mounted = '';
-      API.stripeErrorMsg = error instanceof Error ? error.message : 'Could not render Stripe payment element.';
-      setStripeMessage(API.stripeErrorMsg);
+    const element = API.elements.create(kind, { style: stripeElementStyle(), ...(extra || {}) });
+    bindStripeField(wrapId, element);
+    element.mount(mount);
+    return element;
+  }
+
+  function mountStripeElements() {
+    if (!API.elements) return;
+    const numberMount = document.getElementById('stripe-card-number');
+    if (!numberMount || numberMount.dataset.mounted === '1') return;
+    numberMount.dataset.mounted = '1';
+    API.cardNumber = createStripeCardElement('cardNumber', 'stripe-card-number', 'stripe-field-number', { showIcon: true });
+    API.cardExpiry = createStripeCardElement('cardExpiry', 'stripe-card-expiry', 'stripe-field-expiry');
+    API.cardCvc = createStripeCardElement('cardCvc', 'stripe-card-cvc', 'stripe-field-cvc');
+    const walletMount = document.getElementById('stripe-wallet-mount');
+    if (walletMount && walletMount.dataset.mounted !== '1') {
+      walletMount.dataset.mounted = '1';
+      try {
+        const express = API.elements.create('expressCheckout', {
+          buttonType: 'buy',
+          buttonHeight: 44,
+          buttonTheme: { applePay: 'black', googlePay: 'black' },
+        });
+        express.on('ready', (event) => {
+          const available = event && event.availablePaymentMethods ? Object.keys(event.availablePaymentMethods).length : 0;
+          const row = document.getElementById('stripe-wallet-row');
+          const divider = document.getElementById('stripe-wallet-divider');
+          if (row) row.hidden = available === 0;
+          if (divider) divider.hidden = available === 0;
+        });
+        express.on('confirm', async () => {
+          const code = API.orderCode;
+          const base = window.location.href.split('#')[0];
+          try {
+            const result = await API.stripe.confirmPayment({
+              elements: API.elements,
+              confirmParams: { return_url: `${base}#/delivery/${encodeURIComponent(code)}` },
+            });
+            if (result && result.error) {
+              setStripeMessage(result.error.message || 'Payment failed.');
+              return;
+            }
+            try {
+              await apiFetch(`/api/public/orders/${encodeURIComponent(code)}/sync`, { method: 'POST' });
+            } catch {
+              /* webhook will still mark the order paid */
+            }
+            finishServerOrder(code);
+          } catch (error) {
+            setStripeMessage(error instanceof Error ? error.message : 'Payment failed.');
+          }
+        });
+        express.mount(walletMount);
+      } catch {
+        /* wallets not available in this browser */
+      }
     }
   }
 
@@ -440,7 +510,7 @@
     const sig = checkoutSignature('cards');
     if (API.stripeFailedSig === sig) return;
     if (API.orderCode && API.intentFor === sig) {
-      mountStripeElement();
+      mountStripeElements();
       return;
     }
     if (API.creatingOrder) return;
@@ -478,7 +548,7 @@
           theme: 'night',
           variables: {
             colorPrimary: '#6fa7ff',
-            colorBackground: '#101012',
+            colorBackground: '#16181c',
             colorText: '#e8eaf0',
             colorDanger: '#ff9c9c',
             borderRadius: '12px',
@@ -487,7 +557,8 @@
         },
       });
       API.creatingOrder = false;
-      mountStripeElement();
+      render();
+      mountStripeElements();
     } catch (error) {
       API.creatingOrder = false;
       API.orderCode = '';
@@ -510,7 +581,7 @@
       return;
     }
     if (!confirmationList(cartItems()).every((c) => !!state.confirms[c.id])) return;
-    if (!API.elements || !API.orderCode || !API.stripe) {
+    if (!API.elements || !API.orderCode || !API.stripe || !API.cardNumber) {
       toast('Preparing secure payment - try again in a second.');
       syncStripeCheckout();
       return;
@@ -523,16 +594,28 @@
       btn.innerHTML = '<span class="spinner"></span> Processing payment…';
     }
     const code = API.orderCode;
-    const base = window.location.href.split('#')[0];
+    const nameInput = document.getElementById('card-name');
+    const billingName = (nameInput && nameInput.value.trim()) || fullName() || 'Customer';
     try {
-      const result = await API.stripe.confirmPayment({
-        elements: API.elements,
-        confirmParams: { return_url: `${base}#/delivery/${encodeURIComponent(code)}` },
-        redirect: 'if_required',
+      const result = await API.stripe.confirmCardPayment(API.clientSecret, {
+        payment_method: {
+          card: API.cardNumber,
+          billing_details: {
+            name: billingName,
+            email: state.customer.email || undefined,
+          },
+        },
       });
-      if (result && result.error) {
+      if (result.error) {
         state.processing = false;
         state.error = result.error.message || 'Payment failed.';
+        render();
+        return;
+      }
+      const intent = result.paymentIntent || {};
+      if (intent.status !== 'succeeded' && intent.status !== 'processing') {
+        state.processing = false;
+        state.error = 'Payment was not completed. Please try again.';
         render();
         return;
       }
@@ -1445,20 +1528,53 @@
       const sig = checkoutSignature('cards');
       const failed = API.stripeFailedSig === sig;
       const ready = API.elements && API.orderCode;
+      const nameValue = state.card.name || fullName();
       return `
       <div class="card-section">
+        <div class="wallet-row stripe-wallet-row" id="stripe-wallet-row" hidden>
+          <div id="stripe-wallet-mount" class="stripe-wallet-mount"></div>
+        </div>
+        <div class="divider" id="stripe-wallet-divider" hidden><span>or pay with card</span></div>
         <div class="card-title-row">
           <h3>Card details</h3>
           <span>${ic('lock', 12)} Encrypted · powered by Stripe</span>
         </div>
-        <div id="stripe-card-mount" class="stripe-mount">${
-          ready || failed ? '' : '<div class="stripe-loading"><span class="spinner"></span> Preparing secure payment…</div>'
-        }</div>
+        ${
+          ready
+            ? `<div class="field-group stripe-fields">
+          <div class="field full">
+            <div class="ff stripe-field stripe-field-number" id="stripe-field-number">
+              <span class="stripe-in-ic">${ic('card', 15)}</span>
+              <div id="stripe-card-number" class="stripe-el"></div>
+              <span class="ff-label">Card number</span>
+            </div>
+          </div>
+          <div class="field">
+            <div class="ff stripe-field" id="stripe-field-expiry">
+              <div id="stripe-card-expiry" class="stripe-el"></div>
+              <span class="ff-label">Expiry date</span>
+            </div>
+          </div>
+          <div class="field">
+            <div class="ff stripe-field" id="stripe-field-cvc">
+              <div id="stripe-card-cvc" class="stripe-el"></div>
+              <span class="ff-label">CVC</span>
+            </div>
+          </div>
+          <div class="field full">
+            <label class="ff stripe-name-field">
+              <input id="card-name" type="text" autocomplete="cc-name" placeholder="Jan Novak" maxlength="80" value="${esc(nameValue)}" data-card="name" />
+              <span class="ff-label">Name on card</span>
+            </label>
+          </div>
+        </div>`
+            : `<div class="stripe-mount"><div class="stripe-loading"><span class="spinner"></span> Preparing secure payment…</div></div>`
+        }
         <div id="stripe-card-msg" class="form-error" ${failed && API.stripeErrorMsg ? '' : 'style="display:none"'}>${
           failed && API.stripeErrorMsg ? esc(API.stripeErrorMsg) : ''
         }</div>
         ${failed ? '<button type="button" class="btn btn-ghost btn-block" data-action="stripe-retry">Try again</button>' : ''}
-        <div class="test-hint">${ic('lock', 13)}<span>Processed securely by Stripe. Apple Pay and Google Pay appear automatically on supported devices. Test card: <code>4242 4242 4242 4242</code>, any future expiry and CVC.</span></div>
+        <div class="test-hint">${ic('lock', 13)}<span>Processed securely by Stripe. Test card <code>4242 4242 4242 4242</code>, any future expiry and CVC.</span></div>
       </div>`;
     }
     const c = state.card;
