@@ -259,3 +259,11 @@ Poznámky:
 - Vercel Hobby dovoluje cron jen 1× denně; plán `0 6 * * *` v `vercel.json` jde změnit (na Pro častěji). Reminder logika je idempotentní.
 - `api/index.js` cachuje připojení k MongoDB mezi invokacemi (cold start = `openDb()` + `createApp()`), takže teplé requesty neznovu neotevírají klienta.
 - Po změnách v `vercel.json` nebo funkcích je potřeba nový deploy; statické soubory `dist/` se staví při každém deployi.
+### Checkout URL `/checkout/<order_id>` + 15minutové platební okno
+
+- Po odškrtnutí podmínek a založení pending objednávky (karta nebo krypto) se URL přepne na **`/checkout/PLUG-XXXXX-XXXXX`** (Vercel rewrite `/checkout/:orderId` → `/index.html`, `<base href="/">` se na http(s) doplní, aby fungovaly relativní assety i na vnořené cestě).
+- V platební sekci je viditelný **countdown 15:00** (`#pay-timer-bar`, žlutý, pod 2 minuty červený) podle `expiresAt` z API (createdAt + 15 min).
+- Po vypršení: klient zavolá `POST /api/public/orders/:code/cancel`, zobrazí „Payment window expired" a tlačítko **Start a new order**; server zároveň pending objednávky po 15 min lazy-maže (GET/SYNC public order vrací 410 `order_expired`, `POST /api/public/checkout` je purgeuje před vytvořením nové, `GET /api/cron/reminders` purgeuje při cronu) a ruší jejich Stripe PaymentIntent.
+- Zavření tabu/okna: stav objednávky (kód, košík, metoda, mince, potvrzení) se ukládá do `localStorage` (`boostsplug_preview_checkout_v1`); po znovuotevření `/checkout/<order_id>` se pending objednávka obnoví (karta znovu namountuje Card Elements se stejným PaymentIntentem, krypto znovu zobrazí instrukce a pokračuje v pollingu) — nevytváří se duplicitní objednávka. Po 15 min už stránka ukáže expired stav.
+- Změna metody / mince / promo / kroku zpět pending objednávku na serveru zruší (`cancel`) a uklidí URL, timer i snapshot.
+- Nové endpointy: `POST /api/public/orders/:code/cancel` (smaže jen pending objednávku + zruší PI, paid vrací 409); `GET /api/public/orders/:code` a `/sync` vrací 410 `order_expired` pro propadlé pending objednávky a mažou je. `PublicOrder.expiresAt` (ISO) je součástí odpovědi.
