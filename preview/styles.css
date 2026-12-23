@@ -8199,3 +8199,60 @@ button.step-pill:active {
   display: inline-flex;
   align-items: center;
 }
+/* ====================================================================== */
+/* Card form polish: clean label/input spacing + always-visible wallets    */
+/* ====================================================================== */
+
+#stripe-wallet-mount[hidden],
+#stripe-wallet-fallback[hidden] {
+  display: none !important;
+}
+
+.wallet-row .wallet-row-inner {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+}
+
+.stripe-wallet-mount {
+  width: 100%;
+}
+
+.wallet-row.stripe-wallet-row {
+  display: block;
+}
+
+.stripe-field {
+  height: 54px;
+  padding: 0 12px !important;
+  align-items: flex-end;
+}
+
+.stripe-field .ff-label,
+.stripe-field-number .ff-label {
+  top: 9px;
+  left: 13px;
+  transform: none;
+  color: #8b8f99;
+  font: 600 9.5px var(--body);
+  letter-spacing: 0.04em;
+  line-height: 1;
+}
+
+.stripe-field .stripe-el {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 8px;
+  width: auto;
+  height: 22px;
+  padding: 0;
+}
+
+.stripe-field-number .stripe-in-ic {
+  display: none;
+}
+
+.stripe-name-field input {
+  height: 54px !important;
+}

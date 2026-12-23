@@ -585,10 +585,10 @@
         });
         express.on('ready', (event) => {
           const available = event && event.availablePaymentMethods ? Object.keys(event.availablePaymentMethods).length : 0;
-          const row = document.getElementById('stripe-wallet-row');
-          const divider = document.getElementById('stripe-wallet-divider');
-          if (row) row.hidden = available === 0;
-          if (divider) divider.hidden = available === 0;
+          const mount = document.getElementById('stripe-wallet-mount');
+          const fallback = document.getElementById('stripe-wallet-fallback');
+          if (mount) mount.hidden = available === 0;
+          if (fallback) fallback.hidden = available > 0;
         });
         express.on('confirm', async () => {
           const code = API.orderCode;
@@ -1649,10 +1649,14 @@
       const nameValue = state.card.name || fullName();
       return `
       <div class="card-section">
-        <div class="wallet-row stripe-wallet-row" id="stripe-wallet-row" hidden>
-          <div id="stripe-wallet-mount" class="stripe-wallet-mount"></div>
+        <div class="wallet-row" id="stripe-wallet-row">
+          <div id="stripe-wallet-mount" class="stripe-wallet-mount" hidden></div>
+          <div id="stripe-wallet-fallback" class="wallet-row-inner">
+            <button type="button" class="wallet-btn apple" data-action="wallet-info" data-wallet="Apple Pay"><img src="assets/pay/applepay.svg" alt="Apple Pay" /></button>
+            <button type="button" class="wallet-btn google" data-action="wallet-info" data-wallet="Google Pay"><img src="assets/pay/googlepay.svg" alt="Google Pay" /></button>
+          </div>
         </div>
-        <div class="divider" id="stripe-wallet-divider" hidden><span>or pay with card</span></div>
+        <div class="divider"><span>or pay with card</span></div>
         <div class="card-title-row">
           <h3>Card details</h3>
           <span>${ic('lock', 12)} Encrypted · powered by Stripe</span>
@@ -1662,7 +1666,6 @@
             ? `<div class="field-group stripe-fields">
           <div class="field full">
             <div class="ff stripe-field stripe-field-number" id="stripe-field-number">
-              <span class="stripe-in-ic">${ic('card', 15)}</span>
               <div id="stripe-card-number" class="stripe-el"></div>
               <span class="ff-label">Card number</span>
             </div>
@@ -2774,6 +2777,11 @@
       render();
     } else if (action === 'pay') {
       startPayment();
+    } else if (action === 'wallet-info') {
+      const wallet = target.dataset.wallet || 'Wallet';
+      toast(`${wallet} is not available in this browser — pay with the card form below.`);
+      const firstField = document.getElementById('card-name') || document.querySelector('.pay-main');
+      if (firstField && typeof firstField.focus === 'function') firstField.focus();
     } else if (action === 'wallet-pay') {
       startWallet(target.dataset.wallet || 'Apple Pay');
     } else if (action === 'discord-connect') {
