@@ -570,7 +570,7 @@
     const mount = document.getElementById(mountId);
     if (!mount) return null;
     mount.innerHTML = '';
-    const element = API.elements.create(kind, { style: stripeElementStyle(), ...(extra || {}) });
+    const element = API.elements.create(kind, { style: stripeElementStyle(), disableLink: true, ...(extra || {}) });
     bindStripeField(wrapId, element);
     element.mount(mount);
     return element;
